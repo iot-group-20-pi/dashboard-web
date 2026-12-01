@@ -5,7 +5,7 @@ import LineChart, { type ChartSeries } from "@/components/line-chart";
 import { ConnectionBadge, DeviceSelect, Select, formatDate } from "@/components/ui";
 import { SENSOR_RANGES, type SensorRange } from "@/lib/sensor-ranges";
 import { listDevices, mergePoints, parseSensorMessage, type SensorNumberField, type SensorPoint } from "@/lib/telemetry";
-import { SENSORS_TOPIC, useMqtt } from "@/lib/use-mqtt";
+import { useLive } from "@/lib/use-live";
 
 type Fetched = { range: SensorRange; series: SensorPoint[]; latest: SensorPoint[] };
 
@@ -25,7 +25,7 @@ const FIELDS: Record<SensorNumberField, { label: string; unit: string }> = {
   temp_bmp180: { label: "Temperature (BMP180)", unit: "°C" },
   humidity: { label: "Humidity", unit: "%" },
   pressure: { label: "Pressure", unit: "hPa" },
-  light: { label: "Light", unit: "" },
+  light: { label: "Light", unit: "lx" },
 };
 
 function withUnit(v: number | null, unit: string) {
@@ -92,7 +92,7 @@ export default function SensorsDashboard() {
     setNow(Date.now());
   }, []);
 
-  const { connection, error: mqttError } = useMqtt(SENSORS_TOPIC, handleMessage);
+  const { connection, error: mqttError } = useLive("sensors", handleMessage);
 
   // 3. Fetched + live = one continuous series.
   const rangeMs = SENSOR_RANGES[range].ms;
@@ -130,7 +130,7 @@ export default function SensorsDashboard() {
       },
       { title: "Humidity (%)", series: single("humidity") },
       { title: "Pressure (hPa)", series: single("pressure") },
-      { title: "Light", series: single("light") },
+      { title: "Light (lx)", series: single("light") },
     ];
   }, [points]);
 

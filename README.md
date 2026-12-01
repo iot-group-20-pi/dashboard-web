@@ -8,24 +8,29 @@ The production web app is publicly hosted on AWS Amplify:
 
 ## Configuration
 
+Message and table formats follow the group docs: <https://github.com/iot-group-20-pi/docs>.
+
 The dashboard has two pages. Each one first loads stored data from InfluxDB 3,
-then listens to MQTT (over WebSockets) and appends live messages to it:
+then appends live MQTT messages to it:
 
 | Page | InfluxDB table (via API route) | MQTT topic |
 | --- | --- | --- |
-| `/` Gate: gate + buzzer state, history, commands | `status` (`/api/status`) | `status` (listen), `command` (publish) |
+| `/` Gate: gate + buzzer state, history, commands | `status` (`/api/status`) | `status` (listen), `command` (publish via `/api/command`) |
 | `/sensors` Sensors: latest values + charts | `sensors` (`/api/sensors`) | `sensors` (listen) |
 
-All connection settings come from environment variables:
+The Mosquitto broker only has an MQTT/TLS listener (8883), which browsers
+cannot use. So the **Next.js server** holds one MQTT connection and streams
+messages to the browser with Server-Sent Events (`/api/live?topic=…`).
+This means the app must run as a long-lived Node.js server (`npm run build && npm start`),
+for example on the same EC2 instance as the broker.
+
+All connection settings come from server-only environment variables:
 
 ```bash
 cp .env.example .env   # then fill in your broker / InfluxDB details
 ```
 
-See [.env.example](.env.example) for every variable and the expected payload formats.
-
-- `NEXT_PUBLIC_MQTT_*` are used in the browser and are baked in at build time.
-- `INFLUX_*` are server-only and are used by the `/api/status` and `/api/sensors` routes.
+See [.env.example](.env.example) for every variable.
 
 ## Getting Started
 

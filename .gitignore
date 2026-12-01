@@ -40,3 +40,8 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# MQTT / TLS certificates and keys
+/certs
+*.key
+*.pem

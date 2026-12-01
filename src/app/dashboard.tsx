@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ConnectionBadge, DeviceSelect, Select, formatDate } from "@/components/ui";
 import { listDevices, mergePoints, parseStatusMessage, type StatusPoint } from "@/lib/telemetry";
-import { STATUS_TOPIC, useMqtt, type Command } from "@/lib/use-mqtt";
+import type { Command } from "@/lib/topics";
+import { sendCommand, useLive } from "@/lib/use-live";
 
 type Range = "all" | "today" | "week" | "month";
 
@@ -244,12 +245,15 @@ export default function Dashboard() {
     setNow(Date.now());
   }, []);
 
-  const { connection, error: mqttError, sendCommand } = useMqtt(STATUS_TOPIC, handleMessage);
+  const { connection, error: mqttError } = useLive("status", handleMessage);
   const [commandNote, setCommandNote] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
 
-  const onCommand = (command: Command) => {
-    const ok = sendCommand(command);
-    setCommandNote(ok ? `"${command}" command sent` : "Cannot send: MQTT is not connected");
+  const onCommand = async (command: Command) => {
+    setSending(true);
+    const err = await sendCommand(command);
+    setSending(false);
+    setCommandNote(err ? `Cannot send: ${err}` : `"${command}" command sent`);
     setTimeout(() => setCommandNote(null), 3000);
   };
 
@@ -289,7 +293,7 @@ export default function Dashboard() {
   const loading = !fetched || fetched.range !== range;
   const hasData = !loading || live.length > 0;
   const { gateOpen, buzzerOn } = view;
-  const canSend = connection === "connected";
+  const canSend = connection === "connected" && !sending;
 
   return (
     <div className="flex flex-1 justify-center px-4 py-6 font-sans text-slate-900 sm:px-8">

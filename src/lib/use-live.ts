@@ -1,0 +1,74 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { Command, LiveTopic } from "./topics";
+
+export type ConnectionState = "connecting" | "connected" | "disconnected" | "error" | "not-configured";
+
+/**
+ * Listens to an MQTT topic through the server's /api/live SSE stream and calls
+ * `onMessage` with each payload as text. `connection` is the broker state as
+ * seen by the server (or "connecting" while the stream itself reconnects).
+ */
+export function useLive(topic: LiveTopic, onMessage: (payload: string) => void) {
+  const [connection, setConnection] = useState<ConnectionState>("connecting");
+  const [error, setError] = useState<string | null>(null);
+  const onMessageRef = useRef(onMessage);
+
+  useEffect(() => {
+    onMessageRef.current = onMessage;
+  }, [onMessage]);
+
+  useEffect(() => {
+    const source = new EventSource(`/api/live?topic=${topic}`);
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+    source.addEventListener("state", (e) => {
+      clearTimeout(reconnectTimer);
+      const { state, error } = JSON.parse((e as MessageEvent<string>).data) as { state: ConnectionState; error: string | null };
+      setConnection(state);
+      setError(error);
+    });
+    source.addEventListener("mqtt", (e) => {
+      onMessageRef.current(JSON.parse((e as MessageEvent<string>).data) as string);
+    });
+    source.onerror = () => {
+      if (source.readyState === EventSource.CLOSED) {
+        // The server refused the stream; EventSource will not retry.
+        setConnection("disconnected");
+        setError(null);
+        return;
+      }
+      // The server ends each stream every minute and EventSource reconnects on its own
+      // (resuming from the last message id). Only show it if reconnecting takes a while.
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => {
+        setConnection("connecting");
+        setError(null);
+      }, 5000);
+    };
+
+    return () => {
+      clearTimeout(reconnectTimer);
+      source.close();
+    };
+  }, [topic]);
+
+  return { connection, error };
+}
+
+/** Asks the server to publish a command. Returns an error message, or null on success. */
+export async function sendCommand(command: Command): Promise<string | null> {
+  try {
+    const res = await fetch("/api/command", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ command }),
+    });
+    if (res.ok) return null;
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    return body.error ?? `Request failed (${res.status})`;
+  } catch (err) {
+    return (err as Error).message;
+  }
+}

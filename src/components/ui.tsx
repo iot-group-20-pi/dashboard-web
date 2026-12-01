@@ -1,6 +1,6 @@
 "use client";
 
-import type { ConnectionState } from "@/lib/use-mqtt";
+import type { ConnectionState } from "@/lib/use-live";
 
 const dateFormat = new Intl.DateTimeFormat("en-GB", {
   day: "numeric",
