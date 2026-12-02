@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { NotificationBell } from "@/components/notifications";
 
 const LINKS = [
   { href: "/", label: "Gate" },
@@ -22,13 +23,14 @@ export default function Nav() {
               href={l.href}
               aria-current={active ? "page" : undefined}
               className={`rounded-xl px-4 py-2 text-base transition ${
-                active ? "bg-slate-900 text-white" : "text-slate-600 hover:bg-slate-100"
+                active ? "bg-blue-50 font-medium text-blue-700" : "text-slate-600 hover:bg-slate-100"
               }`}
             >
               {l.label}
             </Link>
           );
         })}
+        <NotificationBell />
       </nav>
     </header>
   );

@@ -3,6 +3,8 @@
  * Field names match the InfluxDB columns and the MQTT JSON payloads.
  */
 
+import { normalizeRoi, type Roi } from "./topics";
+
 /** Table `status`, MQTT topic `status`. */
 export type StatusPoint = {
   device: string;
@@ -10,6 +12,26 @@ export type StatusPoint = {
   time: string;
   gate_open: boolean | null;
   buzzer_on: boolean | null;
+  /** True while a train cycle runs. MQTT only (not stored in InfluxDB). */
+  gate_closing: boolean | null;
+  /** ROI the Pi currently uses. MQTT only (not stored in InfluxDB). */
+  roi: Roi | null;
+};
+
+/** MQTT topic `notification`: something is inside the ROI during a train cycle. Never stored. */
+export type BarricadeNotification = {
+  device: string;
+  /** When the camera frame was captured. ISO 8601. */
+  time: string;
+  type: string;
+  /** YOLO objects inside the ROI and their counts. */
+  objects: Record<string, number>;
+  description: string;
+  /** false = Gemini failed and `description` is a fallback. */
+  geminiOk: boolean;
+  roi: Roi | null;
+  /** data: URL of the annotated JPEG, or null if missing/invalid. */
+  imageUrl: string | null;
 };
 
 /** Table `sensors`, MQTT topic `sensors`. */
@@ -97,6 +119,8 @@ export function toStatusPoint(row: Row, timeKey: string): StatusPoint | null {
     time,
     gate_open: toBool(row.gate_open),
     buzzer_on: toBool(row.buzzer_on),
+    gate_closing: toBool(row.gate_closing),
+    roi: normalizeRoi(row.roi),
   };
 }
 
@@ -136,6 +160,46 @@ export function parseSensorMessage(text: string): SensorPoint | null {
   const row = parseJsonObject(text);
   if (!row) return null;
   return toSensorPoint({ ...row, timestamp: row.timestamp ?? Date.now() }, "timestamp");
+}
+
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
+/** Parses an MQTT `notification` payload (web.md). */
+export function parseNotificationMessage(text: string): BarricadeNotification | null {
+  const row = parseJsonObject(text);
+  if (!row) return null;
+  const time = toIsoTime(row.timestamp ?? Date.now());
+  if (!time) return null;
+
+  const objects: Record<string, number> = {};
+  if (row.objects && typeof row.objects === "object") {
+    for (const [name, count] of Object.entries(row.objects as Record<string, unknown>)) {
+      const n = toNumber(count);
+      if (n !== null && n > 0) objects[name] = n;
+    }
+  }
+
+  // Only build a data: URL from a known image type and plain base64 text.
+  const imageType = typeof row.image_type === "string" ? row.image_type.toLowerCase() : "image/jpeg";
+  const image = typeof row.image === "string" ? row.image.replace(/\s+/g, "") : "";
+  const imageUrl = IMAGE_TYPES.has(imageType) && /^[A-Za-z0-9+/]+=*$/.test(image) ? `data:${imageType};base64,${image}` : null;
+
+  return {
+    device: row.device == null ? "" : String(row.device),
+    time,
+    type: typeof row.type === "string" ? row.type : "roi_object",
+    objects,
+    description: typeof row.description === "string" ? row.description : "",
+    geminiOk: toBool(row.gemini_ok) ?? true,
+    roi: normalizeRoi(row.roi),
+    imageUrl,
+  };
+}
+
+/** "1 person, 1 dog" */
+export function describeObjects(objects: Record<string, number>) {
+  const parts = Object.entries(objects).map(([name, count]) => `${count} ${name}`);
+  return parts.length ? parts.join(", ") : "unknown object";
 }
 
 /* ---------- Merging fetched + live data ---------- */

@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useNotifications } from "@/components/notifications";
+import RoiEditor from "@/components/roi-editor";
 import { ConnectionBadge, DeviceSelect, Select, formatDate } from "@/components/ui";
 import { listDevices, mergePoints, parseStatusMessage, type StatusPoint } from "@/lib/telemetry";
 import type { Command } from "@/lib/topics";
-import { sendCommand, useLive } from "@/lib/use-live";
+import { sendCommand, sendRoi, sendTrain, useLive } from "@/lib/use-live";
 
 type Range = "all" | "today" | "week" | "month";
 
@@ -155,6 +157,19 @@ function BellOffIcon({ className }: { className?: string }) {
   );
 }
 
+function TrainIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect x="5" y="3" width="14" height="14" rx="3" />
+      <path d="M5 11h14" />
+      <path d="M9 21l-2-4" />
+      <path d="M15 21l2-4" />
+      <circle cx="9" cy="14" r="0.5" fill="currentColor" />
+      <circle cx="15" cy="14" r="0.5" fill="currentColor" />
+    </svg>
+  );
+}
+
 /* ---------- Components ---------- */
 
 function StatCard({
@@ -249,13 +264,17 @@ export default function Dashboard() {
   const [commandNote, setCommandNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
-  const onCommand = async (command: Command) => {
+  const run = async (label: string, action: () => Promise<string | null>) => {
     setSending(true);
-    const err = await sendCommand(command);
+    const err = await action();
     setSending(false);
-    setCommandNote(err ? `Cannot send: ${err}` : `"${command}" command sent`);
+    setCommandNote(err ? `Cannot send: ${err}` : `${label} sent`);
     setTimeout(() => setCommandNote(null), 3000);
   };
+  const onCommand = (command: Command) => run(`"${command}" command`, () => sendCommand(command));
+  const onTrain = () => run("Train signal", sendTrain);
+
+  const { notifications } = useNotifications();
 
   // 3. Fetched + live = one continuous timeline.
   const rangeStart = fetched?.rangeStart ?? null;
@@ -272,7 +291,7 @@ export default function Dashboard() {
     const devPoints = points.filter((p) => p.device === device);
     const previous = previousAll.find((p) => p.device === device) ?? null;
     const events = deriveEvents(previous, devPoints);
-    const lastOf = (key: "gate_open" | "buzzer_on") => {
+    const lastOf = <K extends "gate_open" | "buzzer_on" | "gate_closing" | "roi">(key: K): StatusPoint[K] | null => {
       for (let i = devPoints.length - 1; i >= 0; i--) if (devPoints[i][key] !== null) return devPoints[i][key];
       return previous?.[key] ?? null;
     };
@@ -282,6 +301,9 @@ export default function Dashboard() {
       events: [...events].reverse(), // newest first
       gateOpen: lastOf("gate_open"),
       buzzerOn: lastOf("buzzer_on"),
+      // Only sent over MQTT (not in InfluxDB), so these appear with the first live status.
+      gateClosing: lastOf("gate_closing"),
+      roi: lastOf("roi"),
       gateSince: lastEvent("gate")?.time ?? null,
       lastUpdate: devPoints.at(-1)?.time ?? previous?.time ?? null,
       totalOpen: formatDuration(totalOpenMs(events, previous?.gate_open ?? null, rangeStart, now)),
@@ -292,7 +314,8 @@ export default function Dashboard() {
 
   const loading = !fetched || fetched.range !== range;
   const hasData = !loading || live.length > 0;
-  const { gateOpen, buzzerOn } = view;
+  const { gateOpen, buzzerOn, gateClosing } = view;
+  const backdropUrl = notifications.find((n) => n.imageUrl && (!device || n.device === device))?.imageUrl ?? null;
   const canSend = connection === "connected" && !sending;
 
   return (
@@ -336,6 +359,12 @@ export default function Dashboard() {
                 {buzzerOn ? <BellIcon className="h-4 w-4" /> : <BellOffIcon className="h-4 w-4" />}
                 Buzzer {buzzerOn === null ? "unknown" : buzzerOn ? "ON" : "OFF"}
               </p>
+              {gateClosing && (
+                <p className="ml-2 mt-3 inline-flex items-center gap-2 rounded-full bg-red-100 px-3 py-1 text-sm font-medium text-red-800">
+                  <TrainIcon className="h-4 w-4" />
+                  Train cycle running
+                </p>
+              )}
               <p className="mt-2 text-sm text-slate-400">Last update: {formatDate(view.lastUpdate)}</p>
             </div>
           </div>
@@ -389,6 +418,26 @@ export default function Dashboard() {
                 </button>
               </div>
             </div>
+            <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-slate-200 bg-white px-5 py-3">
+              <span className="flex items-center gap-2 text-lg text-slate-600">
+                <TrainIcon className="h-6 w-6" />
+                Train
+              </span>
+              <span className="text-sm text-slate-500">
+                {gateClosing
+                  ? "Cycle running. Manual Open/Close cancels it."
+                  : "Closes the gate once the barricade area is clear, re-opens 10 s later."}
+              </span>
+              <button
+                type="button"
+                onClick={onTrain}
+                disabled={!canSend}
+                className="ml-auto flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-lg font-medium text-white shadow-sm transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:brightness-100"
+              >
+                <TrainIcon className="h-5 w-5" />
+                {gateClosing ? "Train again" : "Train coming"}
+              </button>
+            </div>
             <p className="h-5 text-center text-sm text-slate-500" aria-live="polite">
               {commandNote}
             </p>
@@ -400,6 +449,16 @@ export default function Dashboard() {
           <StatCard tone="blue" icon={<ClockIcon className="h-16 w-16" />} label="Total Open Duration" value={loading ? "—" : view.totalOpen} />
           <StatCard tone="green" icon={<CalendarIcon className="h-16 w-16" />} label="Last Opened" value={view.lastOpened} />
           <StatCard tone="gray" icon={<CalendarIcon className="h-16 w-16" />} label="Last Closed" value={view.lastClosed} />
+        </section>
+
+        {/* Barricade area */}
+        <section className="rounded-3xl border border-slate-200 bg-slate-50 p-8 shadow-sm">
+          <h2 className="mb-1 text-2xl font-semibold text-slate-900">Barricade Area (ROI)</h2>
+          <p className="mb-5 text-sm text-slate-500">
+            During a train, the gate waits until no object covers this area (30% of its box or more), and an alert with a
+            camera image is sent if something is inside.
+          </p>
+          <RoiEditor current={view.roi} backdropUrl={backdropUrl} canSend={connection === "connected"} onSave={sendRoi} />
         </section>
 
         {/* Activity history */}

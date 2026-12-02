@@ -14,7 +14,7 @@
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import mqtt, { type IClientOptions, type MqttClient } from "mqtt";
-import { TOPICS, buildCommandPayload, type Command } from "./topics";
+import { LIVE_TOPICS, TOPICS, buildCommandPayload, buildRoiPayload, buildTrainPayload, type Command, type Roi } from "./topics";
 
 export type BrokerState = "connecting" | "connected" | "disconnected" | "error" | "not-configured";
 
@@ -35,6 +35,8 @@ type Bridge = {
   seq: number;
   /** Most recent messages, oldest first, replayed to clients that reconnect. */
   recent: BridgeMessage[];
+  /** Last `status` message per device, so new pages get gate_closing/roi right away. */
+  lastStatus: Map<string, BridgeMessage>;
   /** "state" (state, error) and "message" (BridgeMessage) events. */
   events: EventEmitter;
 };
@@ -59,6 +61,7 @@ function createBridge(): Bridge {
     bootId: Math.random().toString(36).slice(2, 10),
     seq: 0,
     recent: [],
+    lastStatus: new Map(),
     events,
   };
 
@@ -99,7 +102,7 @@ function createBridge(): Bridge {
 
   client.on("connect", () => {
     setState("connected");
-    client.subscribe([TOPICS.status, TOPICS.sensors], { qos: 1 });
+    client.subscribe([...LIVE_TOPICS], { qos: 1 });
   });
   client.on("reconnect", () => setState("connecting"));
   client.on("close", () => {
@@ -114,6 +117,14 @@ function createBridge(): Bridge {
     const message: BridgeMessage = { id: `${bridge.bootId}-${seq}`, seq, topic, payload: payload.toString() };
     bridge.recent.push(message);
     if (bridge.recent.length > RECENT_LIMIT) bridge.recent.splice(0, bridge.recent.length - RECENT_LIMIT);
+    if (topic === TOPICS.status) {
+      try {
+        const device = (JSON.parse(message.payload) as { device?: unknown }).device;
+        bridge.lastStatus.set(device == null ? "" : String(device), message);
+      } catch {
+        // not JSON: the page ignores it too
+      }
+    }
     events.emit("message", message);
   });
 
@@ -138,18 +149,38 @@ export function messagesSince(topic: string, lastEventId: string | null): Bridge
     const [boot, seq] = lastEventId.split("-");
     if (boot === bridge.bootId && Number.isFinite(Number(seq))) after = Number(seq);
   }
-  return bridge.recent.filter((m) => m.topic === topic && m.seq > after);
+  const messages = bridge.recent.filter((m) => m.topic === topic && m.seq > after);
+  if (topic === TOPICS.status && after === 0) {
+    // Fresh page: include each device's last status even if it left the buffer.
+    const included = new Set(messages.map((m) => m.seq));
+    const extra = [...bridge.lastStatus.values()].filter((m) => !included.has(m.seq));
+    return [...extra, ...messages].sort((a, b) => a.seq - b.seq);
+  }
+  return messages;
 }
 
 export class NotConnectedError extends Error {}
 
-/** Publishes a command to the `command` topic. Returns the payload that was sent. */
-export async function publishCommand(command: Command): Promise<string> {
+async function publish(topic: string, payload: string, retain = false): Promise<string> {
   const { client, state, error } = getBridge();
   if (!client?.connected) {
     throw new NotConnectedError(state === "not-configured" ? "MQTT is not configured" : `MQTT is ${state}${error ? `: ${error}` : ""}`);
   }
-  const payload = buildCommandPayload(command);
-  await client.publishAsync(TOPICS.command, payload, { qos: 1 });
+  await client.publishAsync(topic, payload, { qos: 1, retain });
   return payload;
+}
+
+/** Manual control on the `command` topic. Returns the payload that was sent. */
+export function publishCommand(command: Command): Promise<string> {
+  return publish(TOPICS.command, buildCommandPayload(command));
+}
+
+/** Starts a train cycle on the Pi (`train` topic). */
+export function publishTrain(): Promise<string> {
+  return publish(TOPICS.train, buildTrainPayload());
+}
+
+/** Sets the barricade area (`roi` topic), retained so the Pi gets it after reconnecting. */
+export function publishRoi(roi: Roi): Promise<string> {
+  return publish(TOPICS.roi, buildRoiPayload(roi), true);
 }

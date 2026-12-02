@@ -15,8 +15,13 @@ then appends live MQTT messages to it:
 
 | Page | InfluxDB table (via API route) | MQTT topic |
 | --- | --- | --- |
-| `/` Gate: gate + buzzer state, history, commands | `status` (`/api/status`) | `status` (listen), `command` (publish via `/api/command`) |
+| `/` Gate: gate/buzzer/train-cycle state, history, commands, ROI | `status` (`/api/status`) | `status` (listen); `command`, `train`, `roi` (publish via `/api/command`, `/api/train`, `/api/roi`) |
 | `/sensors` Sensors: latest values + charts | `sensors` (`/api/sensors`) | `sensors` (listen) |
+| Every page: barricade alerts (toast + bell) | — (not stored) | `notification` (listen) |
+
+`gate_closing` and `roi` in `status` come from MQTT only (Telegraf does not store
+them), so they show up with the Pi's first live `status` (sent every 15 s).
+The Raspberry Pi side is described in [web.md](web.md).
 
 The Mosquitto broker only has an MQTT/TLS listener (8883), which browsers
 cannot use. So the **Next.js server** holds one MQTT connection and streams

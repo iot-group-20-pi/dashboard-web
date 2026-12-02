@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { Command, LiveTopic } from "./topics";
+import type { Command, LiveTopic, Roi } from "./topics";
 
 export type ConnectionState = "connecting" | "connected" | "disconnected" | "error" | "not-configured";
 
@@ -58,12 +58,26 @@ export function useLive(topic: LiveTopic, onMessage: (payload: string) => void) 
 }
 
 /** Asks the server to publish a command. Returns an error message, or null on success. */
-export async function sendCommand(command: Command): Promise<string | null> {
+export function sendCommand(command: Command): Promise<string | null> {
+  return postJson("/api/command", { command });
+}
+
+/** Starts a train cycle on the Pi. Returns an error message, or null on success. */
+export function sendTrain(): Promise<string | null> {
+  return postJson("/api/train", {});
+}
+
+/** Sets the barricade area (retained). Returns an error message, or null on success. */
+export function sendRoi(roi: Roi): Promise<string | null> {
+  return postJson("/api/roi", roi);
+}
+
+async function postJson(url: string, data: unknown): Promise<string | null> {
   try {
-    const res = await fetch("/api/command", {
+    const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command }),
+      body: JSON.stringify(data),
     });
     if (res.ok) return null;
     const body = (await res.json().catch(() => ({}))) as { error?: string };
